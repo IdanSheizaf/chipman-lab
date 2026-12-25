@@ -4,6 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="description" content="The Chipman Lab for Arthropod Evolution & Development - The Hebrew University of Jerusalem.">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com https://unpkg.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' https: http: data: blob:; connect-src 'self'; object-src 'none'; base-uri 'self';">
   <title>The Chipman Lab | Arthropod Evolution & Development</title>
   
   <!-- Favicon -->
@@ -14,8 +15,8 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Caudex:ital,wght@0,400;0,700;1,400&family=Heebo:wght@300;400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 
-  <!-- Tailwind CSS via CDN -->
-  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Tailwind CSS via CDN (pinned version) -->
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script>
     tailwind.config = {
       theme: {
@@ -38,8 +39,8 @@
     }
   </script>
 
-  <!-- Lucide Icons -->
-  <script src="https://unpkg.com/lucide@latest"></script>
+  <!-- Lucide Icons (pinned with SRI) -->
+  <script src="https://unpkg.com/lucide@0.469.0/dist/umd/lucide.min.js" integrity="sha384-hJnF5AwidE18GSWTAGHv3ByzzvfNZ1Tcx5y1UUV3WkauuMCEzBJBMSwSt/PUPXnM" crossorigin="anonymous"></script>
 
   <style>
     body {
@@ -275,7 +276,7 @@
         </div>
 
         <div class="text-center pt-8">
-          <a id="pub-scholar-btn" href="https://scholar.google.com/citations?user=GOMspxsAAAAJ" target="_blank" rel="noreferrer" class="inline-flex items-center gap-2 text-slate-600 hover:text-chipman-orange font-semibold text-sm transition">
+          <a id="pub-scholar-btn" href="https://scholar.google.com/citations?user=X6oI-20AAAAJ" target="_blank" rel="noreferrer" class="inline-flex items-center gap-2 text-slate-600 hover:text-chipman-orange font-semibold text-sm transition">
             <span>View all publications on Google Scholar</span>
             <i data-lucide="external-link" class="w-4 h-4"></i>
           </a>
@@ -425,8 +426,49 @@
   <!-- ================= APP & CMS SCRIPT ================= -->
   <script>
     // Global site data reference
-    // Global site data reference
     let siteData = window.LAB_DATA;
+
+    // ================= SECURITY & SANITIZATION HELPERS =================
+    function escapeHtml(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function sanitizeDomId(id, fallback = '') {
+      const cleaned = String(id ?? '').replace(/[^a-zA-Z0-9_-]/g, '');
+      return cleaned || fallback;
+    }
+
+    function sanitizeUrl(url, { allowMailto = false, allowRelative = true } = {}) {
+      const raw = String(url ?? '').trim();
+      if (!raw) return '';
+      if (allowRelative && (raw.startsWith('./') || raw.startsWith('../') || raw.startsWith('images/') || (raw.startsWith('/') && !raw.startsWith('//')))) {
+        if (/[\u0000-\u001F\u007F]/.test(raw)) return '';
+        return raw;
+      }
+      try {
+        const parsed = new URL(raw, window.location.href);
+        if (parsed.protocol === 'https:' || parsed.protocol === 'http:') return raw;
+        if (allowMailto && parsed.protocol === 'mailto:') return raw;
+      } catch (e) {}
+      return '';
+    }
+
+    function escapeCssUrl(url) {
+      const safe = sanitizeUrl(url, { allowMailto: false, allowRelative: true });
+      if (!safe) return '';
+      return safe.replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '\\"').replace(/\)/g, '\\)').replace(/\(/g, '\\(');
+    }
+
+    function sanitizeEmail(email) {
+      const raw = String(email ?? '').trim();
+      if (!raw || /[\s"'<>]/.test(raw)) return '';
+      return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(raw) ? raw : '';
+    }
 
     // Automatic migration for legacy flat image hashes to organized subdirectories
     function autoMigrateImagePaths(obj, isAnimals = false) {
@@ -489,10 +531,10 @@
 
     autoMigrateImagePaths(siteData);
 
-    // Rich text formatter: converts markdown (**bold**, *italic*, _italic_) and newlines, preserving HTML tags
+    // Rich text formatter: escapes ALL HTML first, then converts markdown (**bold**, *italic*, _italic_) and newlines
     function formatRichText(str) {
       if (!str) return '';
-      let res = String(str);
+      let res = escapeHtml(String(str));
       // Bold: **text**
       res = res.replace(/\*\*([^*]+?)\*\*/g, '<strong>$1</strong>');
       // Italic: *text* (not matching **)
@@ -529,17 +571,21 @@
 
       const navItems = getNavItems().filter(item => item.enabled);
 
-      desktopNav.innerHTML = navItems.map(item => `
-        <button onclick="switchTab('${item.id}')" id="nav-btn-${item.id}" class="nav-btn px-4 py-2 rounded text-sm font-medium transition text-slate-700 hover:text-chipman-orange hover:bg-slate-50">
-          ${item.label}
-        </button>
-      `).join('');
+      desktopNav.innerHTML = navItems.map(item => {
+        const safeId = sanitizeDomId(item.id);
+        return `
+        <button onclick="switchTab('${safeId}')" id="nav-btn-${safeId}" class="nav-btn px-4 py-2 rounded text-sm font-medium transition text-slate-700 hover:text-chipman-orange hover:bg-slate-50">
+          ${escapeHtml(item.label)}
+        </button>`;
+      }).join('');
 
-      mobileMenu.innerHTML = navItems.map(item => `
-        <button onclick="switchTab('${item.id}')" class="w-full text-left px-3 py-2 text-base text-slate-700 font-medium hover:text-chipman-orange hover:bg-orange-50 rounded-lg">
-          ${item.label}
-        </button>
-      `).join('');
+      mobileMenu.innerHTML = navItems.map(item => {
+        const safeId = sanitizeDomId(item.id);
+        return `
+        <button onclick="switchTab('${safeId}')" class="w-full text-left px-3 py-2 text-base text-slate-700 font-medium hover:text-chipman-orange hover:bg-orange-50 rounded-lg">
+          ${escapeHtml(item.label)}
+        </button>`;
+      }).join('');
     }
 
     // Render Custom Sections
@@ -548,12 +594,15 @@
       if (!container) return;
       const customList = siteData.customSections || [];
 
-      container.innerHTML = customList.map(sec => `
-        <section id="tab-${sec.id}" class="tab-content hidden">
-          <div class="wix-hero h-[320px] sm:h-[400px] flex items-center justify-center text-center px-4" style="background-image: url('${sec.banner || './images/banners/home_banner.jpg'}');">
+      container.innerHTML = customList.map(sec => {
+        const safeSecId = sanitizeDomId(sec.id, 'custom');
+        const safeBanner = escapeCssUrl(sec.banner || './images/banners/home_banner.jpg');
+        return `
+        <section id="tab-${safeSecId}" class="tab-content hidden">
+          <div class="wix-hero h-[320px] sm:h-[400px] flex items-center justify-center text-center px-4" style="background-image: url('${safeBanner}');">
             <div class="absolute inset-0 wix-hero-overlay"></div>
             <div class="relative z-10 max-w-4xl text-white space-y-2">
-              <h2 class="text-4xl sm:text-6xl font-bold tracking-tight text-white drop-shadow-md">${sec.title}</h2>
+              <h2 class="text-4xl sm:text-6xl font-bold tracking-tight text-white drop-shadow-md">${escapeHtml(sec.title)}</h2>
               ${sec.subtitle ? `<p class="text-lg sm:text-xl text-slate-200">${formatRichText(sec.subtitle)}</p>` : ''}
             </div>
           </div>
@@ -566,24 +615,26 @@
             ` : ''}
 
             <div class="space-y-6">
-              ${(sec.blocks || []).map(b => `
+              ${(sec.blocks || []).map(b => {
+                const safeLink = sanitizeUrl(b.linkUrl, { allowMailto: true, allowRelative: true });
+                return `
                 <div class="bg-white rounded-2xl p-8 border border-slate-200 shadow-sm space-y-3">
                   ${b.title ? `<h3 class="text-2xl font-bold orange-heading">${formatRichText(b.title)}</h3>` : ''}
                   ${b.content ? `<p class="text-slate-700 leading-relaxed text-justify">${formatRichText(b.content)}</p>` : ''}
-                  ${b.linkUrl ? `
+                  ${safeLink ? `
                     <div class="pt-2">
-                      <a href="${b.linkUrl}" target="_blank" rel="noreferrer" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-chipman-orange hover:bg-chipman-darkorange text-white text-xs font-bold transition shadow-sm">
-                        <span>${b.linkLabel || 'Learn More'}</span>
+                      <a href="${escapeHtml(safeLink)}" target="_blank" rel="noreferrer" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-chipman-orange hover:bg-chipman-darkorange text-white text-xs font-bold transition shadow-sm">
+                        <span>${escapeHtml(b.linkLabel || 'Learn More')}</span>
                         <i data-lucide="external-link" class="w-3.5 h-3.5"></i>
                       </a>
                     </div>
                   ` : ''}
-                </div>
-              `).join('')}
+                </div>`;
+              }).join('')}
             </div>
           </div>
-        </section>
-      `).join('');
+        </section>`;
+      }).join('');
     }
 
     // Tab Navigation
@@ -629,7 +680,7 @@
         <div class="bg-white rounded-2xl p-7 border border-slate-200 shadow-sm hover:shadow-md transition space-y-4 flex flex-col justify-between">
           <div class="space-y-3">
             <div class="w-10 h-10 rounded-full bg-orange-100 text-chipman-orange flex items-center justify-center font-bold text-lg">
-              ${app.num}
+              ${escapeHtml(app.num)}
             </div>
             <h4 class="text-xl font-bold text-slate-900 leading-snug">${formatRichText(app.title)}</h4>
             <p class="text-xs text-slate-500 font-semibold uppercase tracking-wider">Current Projects:</p>
@@ -661,7 +712,7 @@
           ${p.organisms && p.organisms.length ? `
             <div class="pt-2 flex flex-wrap gap-2 text-xs">
               <span class="text-slate-400 font-semibold">Organisms:</span>
-              ${p.organisms.map(o => `<span class="bg-slate-100 text-slate-600 px-2 py-0.5 rounded italic">${o}</span>`).join('')}
+              ${p.organisms.map(o => `<span class="bg-slate-100 text-slate-600 px-2 py-0.5 rounded italic">${escapeHtml(o)}</span>`).join('')}
             </div>
           ` : ''}
         </article>
@@ -675,106 +726,84 @@
       document.getElementById('pi-name-display').innerText = pi.name || 'Prof. Ariel Chipman';
       document.getElementById('pi-role-display').innerText = pi.role || 'Principal Investigator';
       document.getElementById('pi-bio-display').innerHTML = formatRichText(pi.bio || '');
-      document.getElementById('pi-photo-display').src = pi.photo || './images/team/ariel_chipman.jpg';
+      document.getElementById('pi-photo-display').src = sanitizeUrl(pi.photo) || './images/team/ariel_chipman.jpg';
 
-      // PI Socials (Only render link if provided!)
-      const piSoc = pi.socials || {};
-      let piSocialsHtml = '';
-      if (pi.email && pi.email.trim()) {
-        piSocialsHtml += `
-          <a href="mailto:${pi.email.trim()}" title="Email" class="hover:scale-110 transition">
-            <img src="./images/icons/email.png" alt="Email" class="w-6 h-6 object-contain">
-          </a>`;
-      }
-      if (piSoc.scholar && piSoc.scholar.trim()) {
-        piSocialsHtml += `
-          <a href="${piSoc.scholar.trim()}" target="_blank" rel="noreferrer" title="Google Scholar" class="hover:scale-110 transition">
-            <img src="./images/icons/google_scholar.png" alt="Scholar" class="w-6 h-6 object-contain">
-          </a>`;
-      }
-      if (piSoc.orcid && piSoc.orcid.trim()) {
-        piSocialsHtml += `
-          <a href="${piSoc.orcid.trim()}" target="_blank" rel="noreferrer" title="ORCID" class="hover:scale-110 transition flex items-center justify-center w-6 h-6">
-            <svg class="w-6 h-6" viewBox="0 0 256 256">
-              <circle cx="128" cy="128" r="128" fill="#A6CE39"/>
-              <path fill="#FFF" d="M70.9 79.1h15.4v107.1H70.9V79.1zm37.6 0c26.7 0 43.1 17.5 43.1 53.5 0 35.8-16.4 53.6-43.1 53.6H93V79.1h15.5zm-.2 16.8h-7.6v73.5h7.6c17.5 0 27.2-12.7 27.2-36.8 0-24-9.7-36.7-27.2-36.7zM78.6 44.5c5.3 0 9.7 4.4 9.7 9.7s-4.4 9.7-9.7 9.7-9.7-4.4-9.7-9.7 4.4-9.7 9.7-9.7z"/>
-            </svg>
-          </a>`;
-      }
-      if (piSoc.researchgate && piSoc.researchgate.trim()) {
-        piSocialsHtml += `
-          <a href="${piSoc.researchgate.trim()}" target="_blank" rel="noreferrer" title="ResearchGate" class="hover:scale-110 transition">
-            <img src="./images/icons/researchgate.png" alt="ResearchGate" class="w-6 h-6 object-contain">
-          </a>`;
-      }
-      if (piSoc.twitter && piSoc.twitter.trim()) {
-        piSocialsHtml += `
-          <a href="${piSoc.twitter.trim()}" target="_blank" rel="noreferrer" title="Twitter / X" class="hover:scale-110 transition">
-            <img src="./images/icons/twitter.png" alt="Twitter" class="w-6 h-6 object-contain">
-          </a>`;
-      }
-      if (piSoc.linkedin && piSoc.linkedin.trim()) {
-        piSocialsHtml += `
-          <a href="${piSoc.linkedin.trim()}" target="_blank" rel="noreferrer" title="LinkedIn" class="hover:scale-110 transition">
-            <img src="./images/icons/linkedin.png" alt="LinkedIn" class="w-6 h-6 object-contain">
-          </a>`;
-      }
-      const piSocContainer = document.getElementById('pi-socials-container');
-      if (piSocContainer) piSocContainer.innerHTML = piSocialsHtml;
-
-      // Current members
-      const container = document.getElementById('wix-members-container');
-      if (!container || !siteData.team.current) return;
-      container.innerHTML = siteData.team.current.map(m => {
-        const soc = m.socials || {};
-        let socialsHtml = '';
-        if (soc.scholar && soc.scholar.trim()) {
-          socialsHtml += `
-            <a href="${soc.scholar.trim()}" target="_blank" rel="noreferrer" title="Google Scholar" class="hover:scale-110 transition">
-              <img src="./images/icons/google_scholar.png" alt="Scholar" class="w-5 h-5 object-contain">
+      // Helper for safe social icon links
+      function buildSocialIconsHtml(soc, sizeClass, email = '') {
+        let html = '';
+        const safeEmail = sanitizeEmail(email);
+        if (safeEmail) {
+          html += `
+            <a href="mailto:${escapeHtml(safeEmail)}" title="Email" class="hover:scale-110 transition">
+              <img src="./images/icons/email.png" alt="Email" class="${sizeClass} object-contain">
             </a>`;
         }
-        if (soc.orcid && soc.orcid.trim()) {
-          socialsHtml += `
-            <a href="${soc.orcid.trim()}" target="_blank" rel="noreferrer" title="ORCID" class="hover:scale-110 transition flex items-center justify-center w-5 h-5">
-              <svg class="w-5 h-5" viewBox="0 0 256 256">
+        const scholar = sanitizeUrl(soc.scholar, { allowRelative: false });
+        if (scholar) {
+          html += `
+            <a href="${escapeHtml(scholar)}" target="_blank" rel="noreferrer" title="Google Scholar" class="hover:scale-110 transition">
+              <img src="./images/icons/google_scholar.png" alt="Scholar" class="${sizeClass} object-contain">
+            </a>`;
+        }
+        const orcid = sanitizeUrl(soc.orcid, { allowRelative: false });
+        if (orcid) {
+          html += `
+            <a href="${escapeHtml(orcid)}" target="_blank" rel="noreferrer" title="ORCID" class="hover:scale-110 transition flex items-center justify-center ${sizeClass}">
+              <svg class="${sizeClass}" viewBox="0 0 256 256">
                 <circle cx="128" cy="128" r="128" fill="#A6CE39"/>
                 <path fill="#FFF" d="M70.9 79.1h15.4v107.1H70.9V79.1zm37.6 0c26.7 0 43.1 17.5 43.1 53.5 0 35.8-16.4 53.6-43.1 53.6H93V79.1h15.5zm-.2 16.8h-7.6v73.5h7.6c17.5 0 27.2-12.7 27.2-36.8 0-24-9.7-36.7-27.2-36.7zM78.6 44.5c5.3 0 9.7 4.4 9.7 9.7s-4.4 9.7-9.7 9.7-9.7-4.4-9.7-9.7 4.4-9.7 9.7-9.7z"/>
               </svg>
             </a>`;
         }
-        if (soc.researchgate && soc.researchgate.trim()) {
-          socialsHtml += `
-            <a href="${soc.researchgate.trim()}" target="_blank" rel="noreferrer" title="ResearchGate" class="hover:scale-110 transition">
-              <img src="./images/icons/researchgate.png" alt="ResearchGate" class="w-5 h-5 object-contain">
+        const rg = sanitizeUrl(soc.researchgate, { allowRelative: false });
+        if (rg) {
+          html += `
+            <a href="${escapeHtml(rg)}" target="_blank" rel="noreferrer" title="ResearchGate" class="hover:scale-110 transition">
+              <img src="./images/icons/researchgate.png" alt="ResearchGate" class="${sizeClass} object-contain">
             </a>`;
         }
-        if (soc.twitter && soc.twitter.trim()) {
-          socialsHtml += `
-            <a href="${soc.twitter.trim()}" target="_blank" rel="noreferrer" title="Twitter / X" class="hover:scale-110 transition">
-              <img src="./images/icons/twitter.png" alt="Twitter" class="w-5 h-5 object-contain">
+        const tw = sanitizeUrl(soc.twitter, { allowRelative: false });
+        if (tw) {
+          html += `
+            <a href="${escapeHtml(tw)}" target="_blank" rel="noreferrer" title="Twitter / X" class="hover:scale-110 transition">
+              <img src="./images/icons/twitter.png" alt="Twitter" class="${sizeClass} object-contain">
             </a>`;
         }
-        if (soc.linkedin && soc.linkedin.trim()) {
-          socialsHtml += `
-            <a href="${soc.linkedin.trim()}" target="_blank" rel="noreferrer" title="LinkedIn" class="hover:scale-110 transition">
-              <img src="./images/icons/linkedin.png" alt="LinkedIn" class="w-5 h-5 object-contain">
+        const li = sanitizeUrl(soc.linkedin, { allowRelative: false });
+        if (li) {
+          html += `
+            <a href="${escapeHtml(li)}" target="_blank" rel="noreferrer" title="LinkedIn" class="hover:scale-110 transition">
+              <img src="./images/icons/linkedin.png" alt="LinkedIn" class="${sizeClass} object-contain">
             </a>`;
         }
+        return html;
+      }
+
+      // PI Socials (Only render link if provided & valid!)
+      const piSocContainer = document.getElementById('pi-socials-container');
+      if (piSocContainer) piSocContainer.innerHTML = buildSocialIconsHtml(pi.socials || {}, 'w-6 h-6', pi.email || '');
+
+      // Current members
+      const container = document.getElementById('wix-members-container');
+      if (!container || !siteData.team.current) return;
+      container.innerHTML = siteData.team.current.map(m => {
+        const socialsHtml = buildSocialIconsHtml(m.socials || {}, 'w-5 h-5');
+        const safePhoto = sanitizeUrl(m.photo) || './images/team/placeholder_member.png';
+        const safeEmail = sanitizeEmail(m.email);
 
         return `
         <div class="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm flex flex-col sm:flex-row gap-5 items-center sm:items-start hover:shadow-md transition">
-          <img loading="lazy" decoding="async" src="${m.photo || './images/team/placeholder_member.png'}" alt="${m.name}" class="w-32 h-32 rounded-xl object-cover shrink-0 border border-slate-100 shadow-sm">
+          <img loading="lazy" decoding="async" src="${escapeHtml(safePhoto)}" alt="${escapeHtml(m.name)}" class="w-32 h-32 rounded-xl object-cover shrink-0 border border-slate-100 shadow-sm">
           <div class="space-y-2 text-center sm:text-left flex-1">
-            <h4 class="text-xl font-bold text-slate-900">${m.name}</h4>
-            <p class="text-xs font-bold text-chipman-orange uppercase tracking-wider">${m.role}</p>
+            <h4 class="text-xl font-bold text-slate-900">${escapeHtml(m.name)}</h4>
+            <p class="text-xs font-bold text-chipman-orange uppercase tracking-wider">${escapeHtml(m.role)}</p>
             <p class="text-sm text-slate-650 leading-relaxed text-justify">${formatRichText(m.bio)}</p>
             
             <div class="pt-2 flex flex-wrap items-center justify-center sm:justify-start gap-3">
-              ${m.email ? `
-                <a href="mailto:${m.email}" class="inline-flex items-center gap-1.5 text-xs text-slate-500 hover:text-chipman-orange transition mr-2">
+              ${safeEmail ? `
+                <a href="mailto:${escapeHtml(safeEmail)}" class="inline-flex items-center gap-1.5 text-xs text-slate-500 hover:text-chipman-orange transition mr-2">
                   <i data-lucide="mail" class="w-3.5 h-3.5"></i>
-                  <span>${m.email}</span>
+                  <span>${escapeHtml(safeEmail)}</span>
                 </a>
               ` : ''}
               ${socialsHtml ? `
@@ -796,48 +825,15 @@
         if (recentAlumni.length > 0) {
           raSec.classList.remove('hidden');
           raContainer.innerHTML = recentAlumni.map(alum => {
-            const soc = alum.socials || {};
-            let socialsHtml = '';
-            if (soc.scholar && soc.scholar.trim()) {
-              socialsHtml += `
-                <a href="${soc.scholar.trim()}" target="_blank" rel="noreferrer" title="Google Scholar" class="hover:scale-110 transition">
-                  <img src="./images/icons/google_scholar.png" alt="Scholar" class="w-4 h-4 object-contain">
-                </a>`;
-            }
-            if (soc.orcid && soc.orcid.trim()) {
-              socialsHtml += `
-                <a href="${soc.orcid.trim()}" target="_blank" rel="noreferrer" title="ORCID" class="hover:scale-110 transition flex items-center justify-center w-4 h-4">
-                  <svg class="w-4 h-4" viewBox="0 0 256 256">
-                    <circle cx="128" cy="128" r="128" fill="#A6CE39"/>
-                    <path fill="#FFF" d="M70.9 79.1h15.4v107.1H70.9V79.1zm37.6 0c26.7 0 43.1 17.5 43.1 53.5 0 35.8-16.4 53.6-43.1 53.6H93V79.1h15.5zm-.2 16.8h-7.6v73.5h7.6c17.5 0 27.2-12.7 27.2-36.8 0-24-9.7-36.7-27.2-36.7zM78.6 44.5c5.3 0 9.7 4.4 9.7 9.7s-4.4 9.7-9.7 9.7-9.7-4.4-9.7-9.7 4.4-9.7 9.7-9.7z"/>
-                  </svg>
-                </a>`;
-            }
-            if (soc.researchgate && soc.researchgate.trim()) {
-              socialsHtml += `
-                <a href="${soc.researchgate.trim()}" target="_blank" rel="noreferrer" title="ResearchGate" class="hover:scale-110 transition">
-                  <img src="./images/icons/researchgate.png" alt="ResearchGate" class="w-4 h-4 object-contain">
-                </a>`;
-            }
-            if (soc.linkedin && soc.linkedin.trim()) {
-              socialsHtml += `
-                <a href="${soc.linkedin.trim()}" target="_blank" rel="noreferrer" title="LinkedIn" class="hover:scale-110 transition">
-                  <img src="./images/icons/linkedin.png" alt="LinkedIn" class="w-4 h-4 object-contain">
-                </a>`;
-            }
-            if (soc.twitter && soc.twitter.trim()) {
-              socialsHtml += `
-                <a href="${soc.twitter.trim()}" target="_blank" rel="noreferrer" title="Twitter / X" class="hover:scale-110 transition">
-                  <img src="./images/icons/twitter.png" alt="Twitter" class="w-4 h-4 object-contain">
-                </a>`;
-            }
+            const socialsHtml = buildSocialIconsHtml(alum.socials || {}, 'w-4 h-4');
+            const safePhoto = sanitizeUrl(alum.photo) || './images/team/placeholder_member.png';
 
             return `
             <div class="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200 shadow-sm flex gap-4 items-center hover:shadow-md transition">
-              <img loading="lazy" decoding="async" src="${alum.photo || './images/team/placeholder_member.png'}" alt="${alum.name}" class="w-16 h-16 sm:w-18 sm:h-18 rounded-xl object-cover shrink-0 border border-slate-100 shadow-xs">
+              <img loading="lazy" decoding="async" src="${escapeHtml(safePhoto)}" alt="${escapeHtml(alum.name)}" class="w-16 h-16 sm:w-18 sm:h-18 rounded-xl object-cover shrink-0 border border-slate-100 shadow-xs">
               <div class="space-y-1 flex-1 min-w-0">
-                <h4 class="text-base font-bold text-slate-900 leading-snug truncate" title="${alum.name}">${alum.name}</h4>
-                <p class="text-[11px] font-bold text-chipman-orange uppercase tracking-wider">${alum.role || alum.degree || 'Former Member'}</p>
+                <h4 class="text-base font-bold text-slate-900 leading-snug truncate" title="${escapeHtml(alum.name)}">${escapeHtml(alum.name)}</h4>
+                <p class="text-[11px] font-bold text-chipman-orange uppercase tracking-wider">${escapeHtml(alum.role || alum.degree || 'Former Member')}</p>
                 ${alum.degree && alum.role && alum.degree !== alum.role ? `<p class="text-xs text-slate-500 font-medium">${formatRichText(alum.degree)}</p>` : ''}
                 
                 ${socialsHtml ? `
@@ -859,7 +855,7 @@
       if (aGrid && siteData.team.alumni) {
         aGrid.innerHTML = siteData.team.alumni.map(a => `
           <div class="p-3 bg-slate-50 rounded-lg">
-            <strong>${a.name}</strong> (${formatRichText(a.degree)})
+            <strong>${escapeHtml(a.name)}</strong> (${formatRichText(a.degree)})
           </div>
         `).join('');
       }
@@ -869,27 +865,32 @@
     function renderPublications() {
       const pubScholarBtn = document.getElementById('pub-scholar-btn');
       if (pubScholarBtn) {
-        const scholarUrl = siteData.labInfo?.links?.googleScholar || siteData.team?.pi?.socials?.scholar || 'https://scholar.google.com/citations?user=GOMspxsAAAAJ';
-        pubScholarBtn.href = scholarUrl;
+        const scholarUrl = sanitizeUrl(
+          siteData.labInfo?.links?.googleScholar || siteData.team?.pi?.socials?.scholar || 'https://scholar.google.com/citations?user=X6oI-20AAAAJ',
+          { allowRelative: false }
+        );
+        pubScholarBtn.href = scholarUrl || 'https://scholar.google.com/citations?user=X6oI-20AAAAJ';
       }
 
       const container = document.getElementById('publications-list-container');
       if (!container || !siteData.publications) return;
-      container.innerHTML = siteData.publications.map(p => `
+      container.innerHTML = siteData.publications.map(p => {
+        const safeLink = sanitizeUrl(p.link, { allowRelative: false });
+        return `
         <article class="bg-white rounded-2xl p-7 border border-slate-200 shadow-sm space-y-2.5">
           <h4 class="text-xl font-bold text-slate-900 leading-snug">${formatRichText(p.title)}</h4>
-          <p class="text-slate-600 text-sm italic">${p.authors}</p>
-          <p class="text-xs font-semibold text-chipman-orange">${p.journal}, ${p.year}</p>
-          ${p.link ? `
+          <p class="text-slate-600 text-sm italic">${escapeHtml(p.authors)}</p>
+          <p class="text-xs font-semibold text-chipman-orange">${escapeHtml(p.journal)}, ${escapeHtml(p.year)}</p>
+          ${safeLink ? `
             <div class="pt-3">
-              <a href="${p.link}" target="_blank" rel="noreferrer" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-chipman-orange hover:bg-chipman-darkorange text-white text-xs font-bold transition">
+              <a href="${escapeHtml(safeLink)}" target="_blank" rel="noreferrer" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-chipman-orange hover:bg-chipman-darkorange text-white text-xs font-bold transition">
                 <span>Read the Paper</span>
                 <i data-lucide="external-link" class="w-3.5 h-3.5"></i>
               </a>
             </div>
           ` : ''}
-        </article>
-      `).join('');
+        </article>`;
+      }).join('');
     }
 
     // Normalize Gallery Sections (support both new dynamic sections and legacy animals/activities)
@@ -936,7 +937,7 @@
         return;
       }
 
-      container.innerHTML = sections.map(sec => {
+      container.innerHTML = sections.map((sec, secIdx) => {
         const gridClass = sec.layout === 'grid-4' 
           ? 'grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6'
           : sec.layout === 'grid-2'
@@ -944,11 +945,12 @@
           : 'grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-6';
 
         const items = sec.items || [];
+        const safeSecId = sanitizeDomId(sec.id, `sec-${secIdx}`);
 
         return `
-          <div id="gallery-sub-${sec.id}" class="space-y-6">
+          <div id="gallery-sub-${safeSecId}" class="space-y-6">
             <div class="border-b border-slate-200/80 pb-3">
-              <h3 class="text-2xl sm:text-3xl font-bold orange-heading">${sec.title}</h3>
+              <h3 class="text-2xl sm:text-3xl font-bold orange-heading">${escapeHtml(sec.title)}</h3>
               ${sec.description ? `<p class="text-sm text-slate-500 mt-1">${formatRichText(sec.description)}</p>` : ''}
             </div>
 
@@ -958,23 +960,49 @@
               </div>
             ` : `
               <div class="${gridClass}">
-                ${items.map(item => `
-                  <div onclick="openLightbox('${item.image}', '${(item.title || '').replace(/'/g, "\\'")}', '${(item.caption || '').replace(/'/g, "\\'")}')" class="group bg-white rounded-2xl overflow-hidden border border-slate-200 shadow-sm hover:shadow-md transition cursor-pointer flex flex-col">
+                ${items.map((item, itemIdx) => {
+                  const safeImg = sanitizeUrl(item.image);
+                  return `
+                  <div data-gallery-sec="${secIdx}" data-gallery-idx="${itemIdx}" role="button" tabindex="0" class="gallery-item-card group bg-white rounded-2xl overflow-hidden border border-slate-200 shadow-sm hover:shadow-md transition cursor-pointer flex flex-col">
                     <div class="aspect-[4/3] overflow-hidden bg-slate-100 relative">
-                      <img src="${item.image}" alt="${item.title || ''}" class="w-full h-full object-cover group-hover:scale-105 transition duration-500" loading="lazy" decoding="async">
+                      <img src="${escapeHtml(safeImg)}" alt="${escapeHtml(item.title || '')}" class="w-full h-full object-cover group-hover:scale-105 transition duration-500" loading="lazy" decoding="async">
                       <div class="absolute inset-0 bg-black/0 group-hover:bg-black/10 transition"></div>
                     </div>
                     <div class="p-4 space-y-1">
-                      <h4 class="font-bold text-slate-900 text-sm">${item.title || ''}</h4>
+                      <h4 class="font-bold text-slate-900 text-sm">${escapeHtml(item.title || '')}</h4>
                       ${item.caption ? `<p class="text-xs text-slate-400 italic">${formatRichText(item.caption)}</p>` : ''}
                     </div>
-                  </div>
-                `).join('')}
+                  </div>`;
+                }).join('')}
               </div>
             `}
           </div>
         `;
       }).join('');
+
+      if (!container.dataset.lightboxBound) {
+        container.dataset.lightboxBound = 'true';
+        const triggerOpen = (card) => {
+          const secIdx = Number(card.dataset.gallerySec);
+          const itemIdx = Number(card.dataset.galleryIdx);
+          const currentSections = getGallerySections();
+          const item = currentSections[secIdx]?.items?.[itemIdx];
+          if (item) openLightbox(item.image, item.title || '', item.caption || '');
+        };
+        container.addEventListener('click', (e) => {
+          const card = e.target.closest('.gallery-item-card');
+          if (card) triggerOpen(card);
+        });
+        container.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            const card = e.target.closest('.gallery-item-card');
+            if (card) {
+              e.preventDefault();
+              triggerOpen(card);
+            }
+          }
+        });
+      }
     }
 
     // Render News
@@ -995,20 +1023,22 @@
       if (!siteData.labInfo) return;
       const addrEl = document.getElementById('contact-address-display');
       if (addrEl && siteData.labInfo.labLocation) {
-        addrEl.innerHTML = siteData.labInfo.labLocation.replace(',', '<br>') + '<br>' + (siteData.labInfo.city || 'Jerusalem, Israel');
+        addrEl.innerHTML = escapeHtml(siteData.labInfo.labLocation).replace(',', '<br>') + '<br>' + escapeHtml(siteData.labInfo.city || 'Jerusalem, Israel');
       }
       const emailEl = document.getElementById('contact-email-display');
-      if (emailEl && siteData.labInfo.contactEmail) {
-        emailEl.innerText = siteData.labInfo.contactEmail;
-        emailEl.href = `mailto:${siteData.labInfo.contactEmail}`;
+      const safeContactEmail = sanitizeEmail(siteData.labInfo.contactEmail);
+      if (emailEl && safeContactEmail) {
+        emailEl.innerText = safeContactEmail;
+        emailEl.href = `mailto:${safeContactEmail}`;
       }
       const phoneEl = document.getElementById('contact-phone-display');
       if (phoneEl && siteData.labInfo.phone) {
         phoneEl.innerText = siteData.labInfo.phone;
       }
       const mapLinkEl = document.getElementById('contact-map-link');
-      if (mapLinkEl && siteData.labInfo.mapUrl) {
-        mapLinkEl.href = siteData.labInfo.mapUrl;
+      const safeMapUrl = sanitizeUrl(siteData.labInfo.mapUrl, { allowRelative: false });
+      if (mapLinkEl && safeMapUrl) {
+        mapLinkEl.href = safeMapUrl;
       }
     }
 
@@ -1016,13 +1046,15 @@
       if (siteData.labInfo) {
         if (siteData.labInfo.logos?.labLogo) {
           const logoEl = document.getElementById('header-lab-logo');
-          if (logoEl) logoEl.src = siteData.labInfo.logos.labLogo;
+          const safeLogo = sanitizeUrl(siteData.labInfo.logos.labLogo);
+          if (logoEl && safeLogo) logoEl.src = safeLogo;
         }
         if (siteData.labInfo.headerBanners) {
           const hb = siteData.labInfo.headerBanners;
           const setBg = (id, url) => {
             const el = document.getElementById(id);
-            if (el && url) el.style.backgroundImage = `url('${url}')`;
+            const safeBg = escapeCssUrl(url);
+            if (el && safeBg) el.style.backgroundImage = `url('${safeBg}')`;
           };
           setBg('home-hero-banner', hb.home);
           setBg('research-hero-banner', hb.research);
@@ -1043,10 +1075,6 @@
         const hOverview = document.getElementById('home-overview-text');
         if (hOverview && siteData.labInfo.overview) hOverview.innerHTML = formatRichText(siteData.labInfo.overview);
       }
-      if (siteData.researchIntro) {
-        const rIntro = document.getElementById('research-intro-display');
-        if (rIntro) rIntro.innerText = siteData.researchIntro;
-      }
       renderHomeApproaches();
       renderResearchProjects();
       renderGroup();
@@ -1061,7 +1089,7 @@
 
     // Lightbox
     function openLightbox(imgUrl, title, caption) {
-      document.getElementById('lightbox-img').src = imgUrl;
+      document.getElementById('lightbox-img').src = sanitizeUrl(imgUrl);
       document.getElementById('lightbox-title').innerHTML = formatRichText(title);
       document.getElementById('lightbox-caption').innerHTML = formatRichText(caption || '');
       document.getElementById('gallery-lightbox').classList.remove('hidden');

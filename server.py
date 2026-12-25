@@ -20,8 +20,8 @@ socketserver.TCPServer.allow_reuse_address = True
 
 def run():
     try:
-        with socketserver.TCPServer(("", PORT), NoCacheHTTPRequestHandler) as httpd:
-            print(f"Server is active at http://localhost:{PORT}")
+        with socketserver.TCPServer(("127.0.0.1", PORT), NoCacheHTTPRequestHandler) as httpd:
+            print(f"Server is active at http://127.0.0.1:{PORT} (localhost only)")
             print("Cache-Control disabled: Changes to data.js appear immediately on refresh.")
             print("Press Ctrl+C in this window to stop the server.\n")
             httpd.serve_forever()

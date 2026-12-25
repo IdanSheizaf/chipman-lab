@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com https://unpkg.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' https: http: data: blob:; connect-src 'self' https://api.github.com; object-src 'none'; base-uri 'self';">
   <title>Chipman Lab - CMS & Content Editor</title>
   <link rel="icon" type="image/png" href="./images/logos/lab_logo.png">
 
@@ -10,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Heebo:wght@300;400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script>
     tailwind.config = {
       theme: {
@@ -31,7 +32,7 @@
       }
     }
   </script>
-  <script src="https://unpkg.com/lucide@latest"></script>
+  <script src="https://unpkg.com/lucide@0.469.0/dist/umd/lucide.min.js" integrity="sha384-hJnF5AwidE18GSWTAGHv3ByzzvfNZ1Tcx5y1UUV3WkauuMCEzBJBMSwSt/PUPXnM" crossorigin="anonymous"></script>
 
   <style>
     body {
@@ -543,7 +544,7 @@
             <div class="bg-amber-50 border border-amber-200 rounded-xl p-3 text-xs text-amber-900 flex items-start gap-2">
               <i data-lucide="lock" class="w-4 h-4 text-amber-700 shrink-0 mt-0.5"></i>
               <div class="leading-relaxed">
-                <strong>Cryptographic Protection:</strong> Passcodes are salted and encrypted with <strong>SHA-256</strong> before saving. The plaintext passcode is never exposed in the HTML source code or public GitHub repository.
+                <strong>Client-Side UI Lock:</strong> New passcodes are hashed with salted <strong>PBKDF2-HMAC-SHA-256</strong> (120,000 iterations) before saving. This screen is a casual UI lock; actual publishing security is enforced by your GitHub Personal Access Token (PAT).
               </div>
             </div>
 
@@ -722,7 +723,11 @@
             <button type="button" onclick="toggleTokenVisibility()" class="text-[11px] text-chipman-orange hover:underline font-medium">Show / Hide</button>
           </div>
           <input id="gh-token" type="password" placeholder="github_pat_... or ghp_..." class="w-full px-3 py-2.5 bg-white border border-slate-300 rounded-xl font-mono text-xs focus:ring-2 focus:ring-chipman-orange focus:outline-none">
-          <p class="text-[11px] text-slate-400 pt-1">Saved securely in your browser's private local storage.</p>
+          <label class="flex items-center gap-2 pt-1.5 cursor-pointer select-none">
+            <input id="gh-remember-token" type="checkbox" class="rounded border-slate-300 text-chipman-orange focus:ring-chipman-orange">
+            <span class="text-[11px] text-slate-600">Remember token on this device (<code>localStorage</code>)</span>
+          </label>
+          <p class="text-[11px] text-slate-400">When unchecked, the token is kept in <code>sessionStorage</code> and cleared when this tab closes.</p>
         </div>
 
         <!-- Verification status feedback alert -->
@@ -778,7 +783,52 @@
 
   <!-- CMS SCRIPT -->
   <script>
+    // Snapshot canonical data.js BEFORE loading any localStorage draft
+    const CANONICAL_LAB_DATA = window.LAB_DATA ? JSON.parse(JSON.stringify(window.LAB_DATA)) : null;
     let siteData = window.LAB_DATA;
+    let hasStaleDraft = false;
+
+    // ================= SECURITY & SANITIZATION HELPERS =================
+    function escapeHtml(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function sanitizeUrl(url, { allowMailto = false, allowRelative = true } = {}) {
+      const raw = String(url ?? '').trim();
+      if (!raw) return '';
+      if (allowRelative && (raw.startsWith('./') || raw.startsWith('../') || raw.startsWith('images/') || (raw.startsWith('/') && !raw.startsWith('//')))) {
+        if (/[\u0000-\u001F\u007F]/.test(raw)) return '';
+        return raw;
+      }
+      try {
+        const parsed = new URL(raw, window.location.href);
+        if (parsed.protocol === 'https:' || parsed.protocol === 'http:') return raw;
+        if (allowMailto && parsed.protocol === 'mailto:') return raw;
+      } catch (e) {}
+      return '';
+    }
+
+    function isValidUploadPath(repoPath) {
+      if (typeof repoPath !== 'string') return false;
+      if (repoPath.includes('..') || repoPath.includes('\\') || repoPath.startsWith('/')) return false;
+      return /^images\/(banners|logos|team|icons|gallery)(\/[a-zA-Z0-9_-]+)*\.[a-zA-Z0-9]+$/.test(repoPath);
+    }
+
+    function showStorageWarning(msg) {
+      let banner = document.getElementById('admin-storage-warning');
+      if (!banner) {
+        banner = document.createElement('div');
+        banner.id = 'admin-storage-warning';
+        banner.className = 'fixed top-4 left-1/2 -translate-x-1/2 z-[90] max-w-xl w-[92%] bg-amber-900 text-amber-50 border border-amber-500 rounded-2xl px-4 py-3 shadow-2xl text-xs font-medium flex items-center justify-between gap-3';
+        document.body.appendChild(banner);
+      }
+      banner.innerHTML = `<span>⚠️ ${escapeHtml(msg)}</span><button type="button" class="text-amber-200 hover:text-white font-bold px-2" onclick="this.parentElement.remove()">✕</button>`;
+    }
 
     // Automatic migration for legacy flat image hashes to organized subdirectories
     function autoMigrateImagePaths(obj, isAnimals = false) {
@@ -839,10 +889,10 @@
       }
     }
 
-    // Rich text formatter: converts markdown (**bold**, *italic*, _italic_) and newlines, preserving HTML tags
+    // Rich text formatter: escapes ALL HTML first, then converts markdown (**bold**, *italic*, _italic_) and newlines
     function formatRichText(str) {
       if (!str) return '';
-      let res = String(str);
+      let res = escapeHtml(String(str));
       res = res.replace(/\*\*([^*]+?)\*\*/g, '<strong>$1</strong>');
       res = res.replace(/(^|[^*])\*([^*\r\n]+?)\*(?!\*)/g, '$1<em>$2</em>');
       res = res.replace(/(^|\s)_([^_]+?)_(?=\s|[.,;:!?]|$)/g, '$1<em>$2</em>');
@@ -927,12 +977,20 @@
     try {
       const draft = localStorage.getItem('chipman_lab_draft');
       if (draft) {
-        siteData = JSON.parse(draft);
+        const parsedDraft = JSON.parse(draft);
+        // Compare against canonical data.js to detect stale drafts
+        if (CANONICAL_LAB_DATA && JSON.stringify(parsedDraft) !== JSON.stringify(CANONICAL_LAB_DATA)) {
+          hasStaleDraft = true;
+        }
+        siteData = parsedDraft;
       }
-      if (!siteData.adminPasscodeHash && window.LAB_DATA && window.LAB_DATA.adminPasscodeHash) {
-        siteData.adminPasscodeHash = window.LAB_DATA.adminPasscodeHash;
+      // Always keep canonical passcode hash so a stale draft cannot mask a remote passcode change
+      if (CANONICAL_LAB_DATA && CANONICAL_LAB_DATA.adminPasscodeHash) {
+        siteData.adminPasscodeHash = CANONICAL_LAB_DATA.adminPasscodeHash;
       }
-    } catch (e) {}
+    } catch (e) {
+      console.warn('Could not load draft from localStorage:', e);
+    }
 
     // Clean up any deleted 'future-projects' tab from old browser drafts
     if (siteData.customSections) {
@@ -949,21 +1007,56 @@
       try {
         autoMigrateImagePaths(siteData);
         localStorage.setItem('chipman_lab_draft', JSON.stringify(siteData));
-      } catch (e) {}
+      } catch (e) {
+        console.warn('Draft save failed (storage quota?):', e);
+        showStorageWarning('Browser storage is full — your latest draft could not be saved locally. Please publish or click "Save Locally" before closing this tab.');
+      }
     }
     persistDraft();
+
+    function discardDraftAndReload() {
+      if (confirm('Discard your local browser draft and reload the latest data.js from the site?')) {
+        localStorage.removeItem('chipman_lab_draft');
+        location.reload();
+      }
+    }
+
+    function maybeShowStaleDraftBanner() {
+      if (!hasStaleDraft || document.getElementById('admin-stale-draft-banner')) return;
+      const banner = document.createElement('div');
+      banner.id = 'admin-stale-draft-banner';
+      banner.className = 'bg-amber-50 border-b border-amber-200 px-6 py-2.5 text-xs text-amber-900 flex flex-wrap items-center justify-between gap-2';
+      banner.innerHTML = `
+        <span><strong>Unsaved local draft loaded:</strong> Your browser has a draft that differs from the deployed <code>data.js</code>.</span>
+        <div class="flex items-center gap-2">
+          <button type="button" id="stale-keep-btn" class="px-3 py-1 rounded-lg bg-white border border-amber-300 text-amber-900 font-semibold hover:bg-amber-100">Keep Draft</button>
+          <button type="button" id="stale-discard-btn" class="px-3 py-1 rounded-lg bg-amber-600 text-white font-semibold hover:bg-amber-700">Discard & Reload data.js</button>
+        </div>
+      `;
+      const header = document.querySelector('body > div > div');
+      if (header && header.parentElement) {
+        header.insertAdjacentElement('afterend', banner);
+        document.getElementById('stale-keep-btn')?.addEventListener('click', () => banner.remove());
+        document.getElementById('stale-discard-btn')?.addEventListener('click', discardDraftAndReload);
+      }
+    }
 
     // ================= IMAGE UPLOAD & ASSET MANAGEMENT =================
     let pendingImageUploads = {};
     try {
       const stored = localStorage.getItem('chipman_pending_images');
       if (stored) pendingImageUploads = JSON.parse(stored);
-    } catch (e) {}
+    } catch (e) {
+      console.warn('Could not load pending images from localStorage:', e);
+    }
 
     function savePendingImages() {
       try {
         localStorage.setItem('chipman_pending_images', JSON.stringify(pendingImageUploads));
-      } catch (e) {}
+      } catch (e) {
+        console.warn('Pending image save failed (storage quota?):', e);
+        showStorageWarning('Browser storage quota exceeded while caching uploaded images. Publish to GitHub or save locally right away before closing this tab.');
+      }
     }
 
     function base64ToUint8Array(base64) {
@@ -1091,10 +1184,10 @@
       document.getElementById('admin-members-list').innerHTML = siteData.team.current.map((m, idx) => `
         <div class="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div class="flex items-center gap-3">
-            <img loading="lazy" decoding="async" src="${m.photo || './images/team/placeholder_member.png'}" class="w-12 h-12 rounded-xl object-cover border border-slate-200 shrink-0">
+            <img loading="lazy" decoding="async" src="${escapeHtml(sanitizeUrl(m.photo) || './images/team/placeholder_member.png')}" class="w-12 h-12 rounded-xl object-cover border border-slate-200 shrink-0">
             <div>
-              <p class="font-bold text-slate-900 text-sm">${m.name}</p>
-              <p class="text-xs text-chipman-orange font-semibold">${m.role}</p>
+              <p class="font-bold text-slate-900 text-sm">${escapeHtml(m.name)}</p>
+              <p class="text-xs text-chipman-orange font-semibold">${escapeHtml(m.role)}</p>
               ${m.socials && Object.values(m.socials).some(Boolean) ? `<span class="text-[10px] text-emerald-600 font-semibold">● Has custom social links</span>` : ''}
             </div>
           </div>
@@ -1127,11 +1220,11 @@
           raListEl.innerHTML = siteData.team.recentAlumni.map((alum, idx) => `
             <div class="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div class="flex items-center gap-3">
-                <img loading="lazy" decoding="async" src="${alum.photo || './images/team/placeholder_member.png'}" class="w-10 h-10 rounded-xl object-cover border border-slate-200 shrink-0">
+                <img loading="lazy" decoding="async" src="${escapeHtml(sanitizeUrl(alum.photo) || './images/team/placeholder_member.png')}" class="w-10 h-10 rounded-xl object-cover border border-slate-200 shrink-0">
                 <div>
-                  <p class="font-bold text-slate-900 text-sm leading-tight">${alum.name}</p>
-                  <p class="text-xs text-chipman-orange font-semibold">${alum.role || alum.degree || 'Former Member'}</p>
-                  ${alum.degree && alum.role && alum.degree !== alum.role ? `<p class="text-[11px] text-slate-500">${alum.degree}</p>` : ''}
+                  <p class="font-bold text-slate-900 text-sm leading-tight">${escapeHtml(alum.name)}</p>
+                  <p class="text-xs text-chipman-orange font-semibold">${escapeHtml(alum.role || alum.degree || 'Former Member')}</p>
+                  ${alum.degree && alum.role && alum.degree !== alum.role ? `<p class="text-[11px] text-slate-500">${escapeHtml(alum.degree)}</p>` : ''}
                 </div>
               </div>
               <div class="flex flex-wrap items-center gap-1.5 self-end sm:self-auto">
@@ -3247,20 +3340,80 @@
 
     // Initialize on load
     
-    // ================= ADMIN PASSCODE AUTHENTICATION GATE (SHA-256 ENCRYPTED) =================
+    // ================= ADMIN PASSCODE UI LOCK (PBKDF2-HMAC-SHA-256 + LEGACY FALLBACK) =================
     const PASSCODE_SALT = 'chipman_evo_devo_lab_salt_2026';
     const DEFAULT_PASSCODE_HASH = 'a32d58d7e7f80ee0ec8b04a8361afd078f5436289975eed5c6530212bba5d8a0';
+    const PBKDF2_ITERATIONS = 120000;
 
-    async function computePasscodeHash(passcode) {
+    function bytesToHex(bytes) {
+      return Array.from(bytes).map(b => b.toString(16).padStart(2, '0')).join('');
+    }
+
+    function hexToBytes(hex) {
+      const clean = String(hex || '').trim();
+      const out = new Uint8Array(clean.length / 2);
+      for (let i = 0; i < out.length; i++) {
+        out[i] = parseInt(clean.substr(i * 2, 2), 16);
+      }
+      return out;
+    }
+
+    async function computeLegacySha256Hash(passcode) {
       const msgBuffer = new TextEncoder().encode(PASSCODE_SALT + passcode);
       const hashBuffer = await crypto.subtle.digest('SHA-256', msgBuffer);
-      return Array.from(new Uint8Array(hashBuffer)).map(b => b.toString(16).padStart(2, '0')).join('');
+      return bytesToHex(new Uint8Array(hashBuffer));
+    }
+
+    async function computePasscodeHash(passcode) {
+      const saltBytes = new Uint8Array(16);
+      crypto.getRandomValues(saltBytes);
+      const keyMaterial = await crypto.subtle.importKey(
+        'raw',
+        new TextEncoder().encode(passcode),
+        'PBKDF2',
+        false,
+        ['deriveBits']
+      );
+      const bits = await crypto.subtle.deriveBits(
+        { name: 'PBKDF2', salt: saltBytes, iterations: PBKDF2_ITERATIONS, hash: 'SHA-256' },
+        keyMaterial,
+        256
+      );
+      return `pbkdf2$sha256$${PBKDF2_ITERATIONS}$${bytesToHex(saltBytes)}$${bytesToHex(new Uint8Array(bits))}`;
+    }
+
+    async function verifyPasscode(entered, expectedHash) {
+      if (!expectedHash) return false;
+      if (expectedHash.startsWith('pbkdf2$sha256$')) {
+        const parts = expectedHash.split('$');
+        if (parts.length !== 5) return false;
+        const iterations = Number(parts[2]);
+        const saltBytes = hexToBytes(parts[3]);
+        const expectedHex = parts[4];
+        if (!Number.isFinite(iterations) || iterations < 10000 || !saltBytes.length) return false;
+        const keyMaterial = await crypto.subtle.importKey(
+          'raw',
+          new TextEncoder().encode(entered),
+          'PBKDF2',
+          false,
+          ['deriveBits']
+        );
+        const bits = await crypto.subtle.deriveBits(
+          { name: 'PBKDF2', salt: saltBytes, iterations, hash: 'SHA-256' },
+          keyMaterial,
+          256
+        );
+        return bytesToHex(new Uint8Array(bits)) === expectedHex;
+      }
+      // Legacy fallback for existing 64-char SHA-256 hash in data.js
+      const legacyHash = await computeLegacySha256Hash(entered);
+      return legacyHash === expectedHash;
     }
 
     function getExpectedPasscodeHash() {
-      return (window.LAB_DATA && window.LAB_DATA.adminPasscodeHash) ||
+      // Read authoritative hash from canonical data.js first (not a stale draft)
+      return (CANONICAL_LAB_DATA && CANONICAL_LAB_DATA.adminPasscodeHash) ||
              (typeof siteData !== 'undefined' && siteData.adminPasscodeHash) ||
-             localStorage.getItem('chipman_admin_passcode_hash') ||
              DEFAULT_PASSCODE_HASH;
     }
 
@@ -3278,10 +3431,10 @@
       const errEl = document.getElementById('admin-auth-error');
 
       try {
-        const enteredHash = await computePasscodeHash(entered);
         const expectedHash = getExpectedPasscodeHash();
+        const isValid = await verifyPasscode(entered, expectedHash);
 
-        if (enteredHash === expectedHash) {
+        if (isValid) {
           sessionStorage.setItem('chipman_admin_authed', 'true');
           const gate = document.getElementById('admin-auth-gate');
           if (gate) gate.style.display = 'none';
@@ -3295,7 +3448,7 @@
       } catch (err) {
         console.error('Passcode verification error:', err);
         if (errEl) {
-          errEl.textContent = 'Error computing passcode hash: ' + err.message;
+          errEl.textContent = 'Error verifying passcode: ' + err.message;
           errEl.classList.remove('hidden');
         }
       }
@@ -3331,8 +3484,9 @@
       try {
         const newHash = await computePasscodeHash(p1);
         siteData.adminPasscodeHash = newHash;
+        if (CANONICAL_LAB_DATA) CANONICAL_LAB_DATA.adminPasscodeHash = newHash;
         if (window.LAB_DATA) window.LAB_DATA.adminPasscodeHash = newHash;
-        localStorage.setItem('chipman_admin_passcode_hash', newHash);
+        localStorage.removeItem('chipman_admin_passcode_hash');
         renderAll();
 
         document.getElementById('admin-new-passcode').value = '';
@@ -3342,10 +3496,10 @@
         statusEl.innerHTML = `
           <div class="flex items-center gap-1.5 font-bold text-emerald-900">
             <i data-lucide="check-circle" class="w-4 h-4 text-emerald-600"></i>
-            <span>New passcode saved and securely encrypted with SHA-256!</span>
+            <span>New passcode saved and hashed with PBKDF2-HMAC-SHA-256!</span>
           </div>
           <p class="text-[11px] text-emerald-700">
-            Be sure to click <strong>"Publish to GitHub"</strong> in the top header to deploy your new passcode to the live site.
+            Be sure to click <strong>"Publish to GitHub"</strong> in the top header to deploy your new passcode hash to the live site.
           </p>
         `;
         statusEl.classList.remove('hidden');
@@ -3364,11 +3518,18 @@
     const GH_BRANCH = 'main';
 
     function getGitHubToken() {
-      return localStorage.getItem('chipman_github_token') || '';
+      return sessionStorage.getItem('chipman_github_token') || localStorage.getItem('chipman_github_token') || '';
     }
 
-    function setGitHubToken(tok) {
-      localStorage.setItem('chipman_github_token', tok.trim());
+    function setGitHubToken(tok, remember = false) {
+      const clean = tok.trim();
+      if (remember) {
+        localStorage.setItem('chipman_github_token', clean);
+        sessionStorage.removeItem('chipman_github_token');
+      } else {
+        sessionStorage.setItem('chipman_github_token', clean);
+        localStorage.removeItem('chipman_github_token');
+      }
     }
 
     function updateGitHubBadge() {
@@ -3393,6 +3554,10 @@
 
     function openGitHubModal() {
       document.getElementById('gh-token').value = getGitHubToken();
+      const rememberEl = document.getElementById('gh-remember-token');
+      if (rememberEl) {
+        rememberEl.checked = Boolean(localStorage.getItem('chipman_github_token'));
+      }
       const statusEl = document.getElementById('gh-auth-status');
       if (statusEl) statusEl.classList.add('hidden');
 
@@ -3455,11 +3620,12 @@
       verifyBtn.innerText = 'Verifying Authority...';
 
       try {
+        const remember = Boolean(document.getElementById('gh-remember-token')?.checked);
         const check = await checkGitHubAuthority(GH_OWNER, GH_REPO, token);
         if (check.ok) {
-          setGitHubToken(token);
+          setGitHubToken(token, remember);
           statusEl.className = 'p-3 rounded-xl text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200';
-          statusEl.innerHTML = `✓ <strong>Authorized!</strong> Connected to <code>${check.full_name}</code>. You have write authority to publish.`;
+          statusEl.innerHTML = `✓ <strong>Authorized!</strong> Connected to <code>${escapeHtml(check.full_name)}</code>. You have write authority to publish.`;
           statusEl.classList.remove('hidden');
           updateGitHubBadge();
           setTimeout(() => {
@@ -3467,7 +3633,7 @@
           }, 1500);
         } else {
           statusEl.className = 'p-3 rounded-xl text-xs font-semibold bg-red-50 text-red-700 border border-red-200';
-          statusEl.innerHTML = `✗ <strong>Authority Check Failed:</strong> ${check.message}`;
+          statusEl.innerHTML = `✗ <strong>Authority Check Failed:</strong> ${escapeHtml(check.message)}`;
           statusEl.classList.remove('hidden');
         }
       } catch (err) {
@@ -3482,6 +3648,7 @@
 
     function clearGitHubConfig() {
       if (confirm('Clear saved GitHub Personal Access Token from this browser?')) {
+        sessionStorage.removeItem('chipman_github_token');
         localStorage.removeItem('chipman_github_token');
         updateGitHubBadge();
         closeGitHubModal();
@@ -3529,6 +3696,10 @@
 
           for (let i = 0; i < pendingKeys.length; i++) {
             const repoPath = pendingKeys[i];
+            if (!isValidUploadPath(repoPath)) {
+              console.warn('Skipping invalid queued upload path:', repoPath);
+              continue;
+            }
             const item = pendingImageUploads[repoPath];
             if (!item || !item.base64) continue;
 
@@ -3656,6 +3827,7 @@
     document.addEventListener('DOMContentLoaded', async () => {
       checkAdminAuth();
       updateGitHubBadge();
+      maybeShowStaleDraftBanner();
       populateAdminViews();
       renderArchiveList();
 

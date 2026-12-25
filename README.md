@@ -28,6 +28,11 @@ This project contains the complete web application, visual content management sy
 * **Public Website**: [`index.html`](index.html)
 * **Lab Data & Records Store**: [`data.js`](data.js)
 * **CMS Content Editor**: [`admin.html`](admin.html)
+* **Local Dev Server**: [`server.py`](server.py) (binds to `127.0.0.1:8000` only)
+
+> **Note:** The `src/` directory and Vite/Tailwind config files (`package.json`, `vite.config.js`, `tailwind.config.js`, `postcss.config.js`) belong to an earlier, unused React scaffold. The live site runs directly from the root HTML/JS files with no build step.
+>
+> **GitHub Sync Security:** When configuring the CMS GitHub Personal Access Token (PAT), use a **fine-grained token** scoped strictly to this repository (`chipman-lab`) with **Contents: Read and write** permission only and a reasonable expiration date.
 
 ---
 
